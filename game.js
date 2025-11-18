@@ -10,16 +10,27 @@ let particles = [];
 let gameTimer = 90; // 90 segundos de partida
 let timerInterval = null;
 let gameLoopRunning = false; // Flag para evitar múltiplos loops
+let endingAnimation = {
+    active: false,
+    frame: 0,
+    maxFrames: 90, // 1.5 segundos de animação
+    winner: null,
+    loser: null,
+    winMessage: '',
+    fadeAlpha: 0,
+    defeatAnimationPhase: 'knockback', // knockback -> explode -> victory
+    defeatAnimationFrame: 0
+};
 
 // Physics Constants
-const GRAVITY = 0.8;
+const GRAVITY = 0.4;
 const FRICTION = 0.85;
-const JUMP_STRENGTH = 15;
-const MOVE_SPEED = 6;
+const JUMP_STRENGTH = 12;
+const MOVE_SPEED = 4;
 const ATTACK_COOLDOWN = 50; // Reduzido para combate mais radical!
 const BLOCK_COOLDOWN = 100;
 const PARRY_WINDOW = 10; // Frames para conseguir um parry perfeito
-const PARRY_STUN_DURATION = 60; // 1 segundo de stun no atacante!
+const PARRY_STUN_DURATION = 180; // 1 segundo de stun no atacante!
 const PARRY_ACTIVATION_COOLDOWN = 30; // Cooldown para ATIVAR o parry (evita spam do botão)
 
 // Maps Configuration
@@ -217,6 +228,11 @@ class Player {
     }
     
     takeDamage(damage, attacker) {
+        // Se o defensor está em parry stun (não pode bloquear), recebe dano dobrado
+        if (this.hitStun > 0 && !this.inHitStun) {
+            damage = 20; // Dano dobrado durante parry stun
+        }
+        
         if (this.isBlocking && !this.inHitStun) {
             // Verifica se é um PARRY perfeito (primeiros frames do bloqueio)
             if (this.blockTimer > 0) {
@@ -233,8 +249,8 @@ class Player {
                 
                 // Empurra o atacante para trás com força
                 const direction = attacker.facingRight ? -1 : 1;
-                attacker.velocityX = direction * 12;
-                attacker.velocityY = -10;
+                attacker.velocityX = direction * 6;
+                attacker.velocityY = -5;
                 
                 return; // Não toma NENHUM dano!
             }
@@ -257,8 +273,8 @@ class Player {
         
         // Knockback
         const direction = attacker.facingRight ? 1 : -1;
-        this.velocityX = direction * 8;
-        this.velocityY = -5;
+        this.velocityX = direction * 4;
+        this.velocityY = -2.5;
     }
     
     draw() {
@@ -381,8 +397,8 @@ class Player {
             particles.push(new Particle(
                 this.x + Math.random() * this.width,
                 drawY,
-                (Math.random() - 0.5) * 0.5,
-                -Math.random() * 2,
+                (Math.random() - 0.5) * 0.25,
+                -Math.random() * 1,
                 'rgb(200, 50, 50)',
                 30
             ));
@@ -473,7 +489,7 @@ class Particle {
     update() {
         this.x += this.vx;
         this.y += this.vy;
-        this.vy += 0.3; // Gravity
+        this.vy += 0.15; // Gravity
         this.vx *= 0.98; // Air resistance
         this.rotation += this.rotationSpeed;
         this.life--;
@@ -511,7 +527,7 @@ class Particle {
 function createAttackParticles(x, y, facingRight, color) {
     for (let i = 0; i < 8; i++) {
         const angle = facingRight ? Math.random() * Math.PI / 2 - Math.PI / 4 : Math.random() * Math.PI / 2 + Math.PI * 3 / 4;
-        const speed = Math.random() * 3 + 2;
+        const speed = Math.random() * 1.5 + 1;
         particles.push(new Particle(
             x, y,
             Math.cos(angle) * speed,
@@ -525,7 +541,7 @@ function createAttackParticles(x, y, facingRight, color) {
 function createHitParticles(x, y, color) {
     for (let i = 0; i < 15; i++) {
         const angle = Math.random() * Math.PI * 2;
-        const speed = Math.random() * 4 + 2;
+        const speed = Math.random() * 2 + 1;
         particles.push(new Particle(
             x, y,
             Math.cos(angle) * speed,
@@ -539,7 +555,7 @@ function createHitParticles(x, y, color) {
 function createBlockParticles(x, y) {
     for (let i = 0; i < 10; i++) {
         const angle = Math.random() * Math.PI * 2;
-        const speed = Math.random() * 3 + 1;
+        const speed = Math.random() * 1.5 + 0.5;
         particles.push(new Particle(
             x, y,
             Math.cos(angle) * speed,
@@ -554,7 +570,7 @@ function createParryParticles(x, y) {
     // Efeito especial de parry com partículas douradas
     for (let i = 0; i < 25; i++) {
         const angle = Math.random() * Math.PI * 2;
-        const speed = Math.random() * 6 + 3;
+        const speed = Math.random() * 3 + 1.5;
         particles.push(new Particle(
             x, y,
             Math.cos(angle) * speed,
@@ -961,47 +977,321 @@ function checkCombat() {
 
 function checkGameOver() {
     if (player1.health <= 0 || player2.health <= 0 || gameTimer <= 0) {
-        let winner;
-        let winMessage;
-        
-        if (gameTimer <= 0) {
-            // Tempo acabou - vence quem tem mais vida
-            if (player1.health > player2.health) {
-                winner = player1;
-                winMessage = `${player1.name} VENCEU POR TEMPO!`;
-            } else if (player2.health > player1.health) {
-                winner = player2;
-                winMessage = `${player2.name} VENCEU POR TEMPO!`;
+        // Só inicia a animação uma vez
+        if (!endingAnimation.active) {
+            let winner;
+            let loser;
+            let winMessage;
+            
+            if (gameTimer <= 0) {
+                // Tempo acabou - vence quem tem mais vida
+                if (player1.health > player2.health) {
+                    winner = player1;
+                    loser = player2;
+                    winMessage = `${player1.name} VENCEU POR TEMPO!`;
+                } else if (player2.health > player1.health) {
+                    winner = player2;
+                    loser = player1;
+                    winMessage = `${player2.name} VENCEU POR TEMPO!`;
+                } else {
+                    winMessage = 'EMPATE!';
+                    loser = null; // Empate não tem perdedor
+                }
             } else {
-                winMessage = 'EMPATE!';
+                winner = player1.health > 0 ? player1 : player2;
+                loser = player1.health <= 0 ? player1 : player2;
+                winMessage = `${winner.name} VENCEU!`;
             }
+            
+            // Para o timer
+            if (timerInterval) {
+                clearInterval(timerInterval);
+                timerInterval = null;
+            }
+            
+            // Inicia a animação de derrota
+            endingAnimation.active = true;
+            endingAnimation.frame = 0;
+            endingAnimation.defeatAnimationFrame = 0;
+            endingAnimation.defeatAnimationPhase = 'knockback';
+            endingAnimation.winner = winner;
+            endingAnimation.loser = loser;
+            endingAnimation.winMessage = winMessage;
+            endingAnimation.fadeAlpha = 0;
+            
+            // Aplica knockback gigante no perdedor
+            if (loser) {
+                const direction = loser.x < canvas.width / 2 ? 1 : -1;
+                loser.velocityX = direction * 35; // Aumentado de 20 para 35
+                loser.velocityY = -20; // Aumentado de -15 para -20
+            }
+            
+            gameState = 'ending';
+        }
+    }
+}
+
+// Ending Animation
+function drawEndingAnimation() {
+    endingAnimation.frame++;
+    endingAnimation.defeatAnimationFrame++;
+    
+    const loser = endingAnimation.loser;
+    
+    // Fase 1: Knockback - Perdedor é arremessado e quica nas paredes (60 frames / 1 segundo)
+    if (endingAnimation.defeatAnimationPhase === 'knockback') {
+        if (loser) {
+            // Aplica física no perdedor
+            loser.velocityY += GRAVITY * 2; // Gravidade ainda maior para movimento mais rápido
+            loser.x += loser.velocityX;
+            loser.y += loser.velocityY;
+            
+            // Quica nas paredes - mantém mais energia
+            if (loser.x < 0 || loser.x + loser.width > canvas.width) {
+                loser.velocityX *= -0.9; // Aumentado de 0.8 para 0.9 - quica mais
+                loser.x = loser.x < 0 ? 0 : canvas.width - loser.width;
+                
+                // Mais partículas ao bater na parede
+                for (let i = 0; i < 10; i++) {
+                    particles.push(new Particle(
+                        loser.x + loser.width / 2,
+                        loser.y + loser.height / 2,
+                        (Math.random() - 0.5) * 5,
+                        (Math.random() - 0.5) * 5,
+                        loser.color,
+                        30
+                    ));
+                }
+            }
+            
+            // Quica no chão - mantém mais energia
+            if (loser.y + loser.height > canvas.height - 50) {
+                loser.y = canvas.height - 50 - loser.height;
+                loser.velocityY *= -0.75; // Aumentado de 0.6 para 0.75 - quica mais alto
+                loser.velocityX *= 0.9; // Menos atrito horizontal
+                
+                // Mais partículas ao bater no chão
+                for (let i = 0; i < 10; i++) {
+                    particles.push(new Particle(
+                        loser.x + loser.width / 2,
+                        loser.y + loser.height,
+                        (Math.random() - 0.5) * 5,
+                        -Math.random() * 3,
+                        loser.color,
+                        30
+                    ));
+                }
+            }
+            
+            // Trail de partículas mais frequente durante o voo
+            if (endingAnimation.defeatAnimationFrame % 2 === 0) {
+                particles.push(new Particle(
+                    loser.x + loser.width / 2,
+                    loser.y + loser.height / 2,
+                    (Math.random() - 0.5) * 3,
+                    (Math.random() - 0.5) * 3,
+                    loser.color,
+                    40
+                ));
+            }
+        }
+        
+        // Aumentado para 120 frames (2 segundos) ou velocidade muito baixa
+        if (endingAnimation.defeatAnimationFrame > 120 || 
+            (loser && Math.abs(loser.velocityX) < 0.5 && Math.abs(loser.velocityY) < 0.5)) {
+            endingAnimation.defeatAnimationPhase = 'explode';
+            endingAnimation.defeatAnimationFrame = 0;
+        }
+    }
+    
+    // Fase 2: Explosão (30 frames / 0.5 segundos)
+    else if (endingAnimation.defeatAnimationPhase === 'explode') {
+        if (loser && endingAnimation.defeatAnimationFrame === 1) {
+            // EXPLOSÃO MASSIVA - Partículas da cor do personagem
+            for (let i = 0; i < 150; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = Math.random() * 15 + 5;
+                particles.push(new Particle(
+                    loser.x + loser.width / 2,
+                    loser.y + loser.height / 2,
+                    Math.cos(angle) * speed,
+                    Math.sin(angle) * speed,
+                    loser.color,
+                    80
+                ));
+            }
+            
+            // Partículas brancas (flash central)
+            for (let i = 0; i < 80; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = Math.random() * 18 + 8;
+                particles.push(new Particle(
+                    loser.x + loser.width / 2,
+                    loser.y + loser.height / 2,
+                    Math.cos(angle) * speed,
+                    Math.sin(angle) * speed,
+                    '#ffffff',
+                    60
+                ));
+            }
+            
+            // Partículas amarelas/douradas (fogo)
+            for (let i = 0; i < 60; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = Math.random() * 12 + 4;
+                const colors = ['#FFD700', '#FFA500', '#FF8C00', '#FF6347'];
+                particles.push(new Particle(
+                    loser.x + loser.width / 2,
+                    loser.y + loser.height / 2,
+                    Math.cos(angle) * speed,
+                    Math.sin(angle) * speed,
+                    colors[Math.floor(Math.random() * colors.length)],
+                    70
+                ));
+            }
+            
+            // Ondas de choque (círculos expandindo)
+            for (let i = 0; i < 30; i++) {
+                const angle = (Math.PI * 2 / 30) * i;
+                const speed = 20;
+                particles.push(new Particle(
+                    loser.x + loser.width / 2,
+                    loser.y + loser.height / 2,
+                    Math.cos(angle) * speed,
+                    Math.sin(angle) * speed,
+                    '#ff0000',
+                    40
+                ));
+            }
+        }
+        
+        // Flash branco MASSIVO da explosão
+        if (endingAnimation.defeatAnimationFrame < 8) {
+            const flashAlpha = (8 - endingAnimation.defeatAnimationFrame) / 8;
+            ctx.fillStyle = `rgba(255, 255, 255, ${flashAlpha * 0.9})`;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+        
+        // Efeito de shake/tremor da câmera
+        if (endingAnimation.defeatAnimationFrame < 10) {
+            const shakeIntensity = (10 - endingAnimation.defeatAnimationFrame) * 2;
+            ctx.save();
+            ctx.translate(
+                (Math.random() - 0.5) * shakeIntensity,
+                (Math.random() - 0.5) * shakeIntensity
+            );
+        }
+        
+        // Círculos de onda de choque expandindo
+        if (endingAnimation.defeatAnimationFrame < 20 && loser) {
+            const radius = endingAnimation.defeatAnimationFrame * 30;
+            const alpha = 1 - (endingAnimation.defeatAnimationFrame / 20);
+            
+            ctx.strokeStyle = `rgba(255, 100, 100, ${alpha * 0.8})`;
+            ctx.lineWidth = 6;
+            ctx.beginPath();
+            ctx.arc(loser.x + loser.width / 2, loser.y + loser.height / 2, radius, 0, Math.PI * 2);
+            ctx.stroke();
+            
+            ctx.strokeStyle = `rgba(255, 200, 0, ${alpha * 0.6})`;
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.arc(loser.x + loser.width / 2, loser.y + loser.height / 2, radius * 0.7, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+        
+        if (endingAnimation.defeatAnimationFrame < 10) {
+            ctx.restore();
+        }
+        
+        // Após a explosão, vai para a fase de vitória
+        if (endingAnimation.defeatAnimationFrame > 30) {
+            endingAnimation.defeatAnimationPhase = 'victory';
+            endingAnimation.defeatAnimationFrame = 0;
+        }
+    }
+    
+    // Fase 3: Vitória - Fade in e texto (90 frames / 1.5 segundos)
+    else if (endingAnimation.defeatAnimationPhase === 'victory') {
+        // Fade in do overlay escuro
+        if (endingAnimation.defeatAnimationFrame < 60) {
+            endingAnimation.fadeAlpha = endingAnimation.defeatAnimationFrame / 60;
         } else {
-            winner = player1.health > 0 ? player1 : player2;
-            winMessage = `${winner.name} VENCEU!`;
+            endingAnimation.fadeAlpha = 1;
         }
         
-        // Para o timer
-        if (timerInterval) {
-            clearInterval(timerInterval);
-            timerInterval = null;
-        }
-        
-        // Draw victory screen
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
+        // Desenha overlay semi-transparente
+        ctx.fillStyle = `rgba(0, 0, 0, ${endingAnimation.fadeAlpha * 0.7})`;
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         
-        ctx.fillStyle = '#fff';
-        ctx.font = 'bold 72px Arial';
-        ctx.textAlign = 'center';
-        ctx.fillText(winMessage, canvas.width / 2, canvas.height / 2 - 50);
+        // Texto do vencedor
+        if (endingAnimation.defeatAnimationFrame > 20) {
+            const textAlpha = Math.min((endingAnimation.defeatAnimationFrame - 20) / 30, 1);
+            
+            ctx.save();
+            ctx.globalAlpha = textAlpha;
+            ctx.fillStyle = '#FFD700';
+            ctx.font = 'bold 64px Arial';
+            ctx.textAlign = 'center';
+            ctx.shadowBlur = 20;
+            ctx.shadowColor = '#FFD700';
+            
+            // Efeito de escala pulsante
+            const scale = 1 + Math.sin(endingAnimation.defeatAnimationFrame * 0.1) * 0.05;
+            ctx.save();
+            ctx.translate(canvas.width / 2, canvas.height / 2 - 50);
+            ctx.scale(scale, scale);
+            ctx.fillText(endingAnimation.winMessage, 0, 0);
+            ctx.restore();
+            
+            ctx.shadowBlur = 0;
+            ctx.restore();
+        }
         
-        ctx.font = 'bold 32px Arial';
-        ctx.fillText('Pressione ESPAÇO para jogar novamente', canvas.width / 2, canvas.height / 2 + 50);
-        ctx.fillText('Pressione ESC para voltar ao menu', canvas.width / 2, canvas.height / 2 + 100);
+        // Confetes de vitória
+        if (endingAnimation.defeatAnimationFrame > 30 && endingAnimation.defeatAnimationFrame % 3 === 0) {
+            for (let i = 0; i < 2; i++) {
+                const x = Math.random() * canvas.width;
+                const colors = ['#FFD700', '#FF6B6B', '#4ECDC4', '#45B7D1', '#FFA07A'];
+                particles.push(new Particle(
+                    x, -10,
+                    (Math.random() - 0.5) * 1,
+                    Math.random() * 2 + 1,
+                    colors[Math.floor(Math.random() * colors.length)],
+                    60
+                ));
+            }
+        }
         
-        gameState = 'gameover';
-        ctx.textAlign = 'left';
+        // Transição para game over
+        if (endingAnimation.defeatAnimationFrame >= 90) {
+            gameState = 'gameover';
+            endingAnimation.active = false;
+        }
     }
+}
+
+function drawGameOverScreen() {
+    // Tela preta completa
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    
+    // Mensagem de vitória
+    ctx.fillStyle = '#FFD700';
+    ctx.font = 'bold 72px Arial';
+    ctx.textAlign = 'center';
+    ctx.shadowBlur = 20;
+    ctx.shadowColor = '#FFD700';
+    ctx.fillText(endingAnimation.winMessage, canvas.width / 2, canvas.height / 2 - 50);
+    ctx.shadowBlur = 0;
+    
+    // Instruções
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 28px Arial';
+    ctx.fillText('Pressione ESPAÇO para jogar novamente', canvas.width / 2, canvas.height / 2 + 50);
+    ctx.fillText('Pressione ESC para voltar ao menu', canvas.width / 2, canvas.height / 2 + 100);
+    
+    ctx.textAlign = 'left';
 }
 
 // Game Loop
@@ -1038,9 +1328,50 @@ function gameLoop() {
         
         // Check game over
         checkGameOver();
+        
+        requestAnimationFrame(gameLoop);
+    } else if (gameState === 'ending') {
+        // Continua desenhando o jogo no fundo
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        drawMap();
+        
+        // Draw particles
+        for (let i = particles.length - 1; i >= 0; i--) {
+            particles[i].update();
+            particles[i].draw();
+            
+            if (particles[i].isDead()) {
+                particles.splice(i, 1);
+            }
+        }
+        
+        // Desenha os jogadores de acordo com a fase
+        if (endingAnimation.defeatAnimationPhase === 'knockback' || 
+            endingAnimation.defeatAnimationPhase === 'explode') {
+            // Desenha ambos, mas o perdedor está sendo arremessado
+            if (endingAnimation.winner) endingAnimation.winner.draw();
+            if (endingAnimation.loser && endingAnimation.defeatAnimationPhase === 'knockback') {
+                endingAnimation.loser.draw();
+            }
+        } else {
+            // Na fase de vitória, só mostra o vencedor
+            if (endingAnimation.winner) endingAnimation.winner.draw();
+        }
+        
+        drawHUD();
+        
+        // Animação de derrota
+        drawEndingAnimation();
+        
+        requestAnimationFrame(gameLoop);
+    } else if (gameState === 'gameover') {
+        // Tela final estática
+        drawGameOverScreen();
+        requestAnimationFrame(gameLoop);
+    } else {
+        // Stop the game loop when not playing
+        gameLoopRunning = false;
     }
-    
-    requestAnimationFrame(gameLoop);
 }
 
 // Input Handling
@@ -1055,6 +1386,14 @@ document.addEventListener('keydown', (e) => {
         }
     }
     
+    if (gameState === 'ending') {
+        // Permite pular a animação
+        if (e.key === ' ') {
+            gameState = 'gameover';
+            endingAnimation.active = false;
+        }
+    }
+    
     if (gameState === 'gameover') {
         if (e.key === ' ') {
             initPlayers();
@@ -1062,6 +1401,12 @@ document.addEventListener('keydown', (e) => {
             gameTimer = 90;
             startTimer();
             gameState = 'playing';
+            
+            // Reinicia o game loop se necessário
+            if (!gameLoopRunning) {
+                gameLoopRunning = true;
+                gameLoop();
+            }
         }
         
         if (e.key === 'Escape') {
@@ -1121,6 +1466,7 @@ function startTimer() {
 function returnToMenu() {
     gameState = 'menu';
     menuElement.classList.remove('hidden');
+    gameLoopRunning = false; // Reset the game loop flag
     
     if (timerInterval) {
         clearInterval(timerInterval);
@@ -1129,6 +1475,16 @@ function returnToMenu() {
     
     particles = [];
     gameTimer = 90;
+    
+    // Reset ending animation
+    endingAnimation.active = false;
+    endingAnimation.frame = 0;
+    endingAnimation.defeatAnimationFrame = 0;
+    endingAnimation.defeatAnimationPhase = 'knockback';
+    endingAnimation.winner = null;
+    endingAnimation.loser = null;
+    endingAnimation.winMessage = '';
+    endingAnimation.fadeAlpha = 0;
 }
 
 // Initialize
